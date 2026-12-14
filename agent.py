@@ -119,14 +119,14 @@ def build_tools() -> List[Dict[str, Any]]:                 # ✏️ Build 1, ste
                 "type": "object",
                 "properties": {
                     "flight_no": {"type": "string"},
-                    "date": {"type": "string", "description": "MM/DD/YYYY"},
+                    "date": {"type": "string", "description": "YYYY-MM-DD"},
                 },
                 "required": ["flight_no", "date"],
             },
         },
         {
             "name": "search_alternatives",
-            "description": "search",
+            "description": " when to call it (after you have booking and policy in hand), what it needs (the PNR), and what comes back (rebooking options).",
             "input_schema": {
                 "type": "object",
                 "properties": {"pnr": {"type": "string"}},
