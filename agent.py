@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List
 from support import (MODEL, SYSTEM_PROMPT, call_local, execute_tool, mcp_client,
-                     new_session, next_available_day, record_tool_result,
+                     new_session, record_tool_result,
                      runtime_preamble)
 
 MAX_TOOL_CALLS = 8  # Larkspur's own build capped the loop here; then a human takes over.
@@ -27,6 +27,11 @@ TONE_ADDENDUM = ""                       # ✏️ Build 4, step 4.1, intelligenc
 # Build 2: the functions behind the extra tools. Every answer comes from
 # Larkspur's own files. If it is not there, the function says so; it never
 # makes anything up.
+#
+# Build 3: next_available_day and fare_rules no longer live here. They are
+# served by the MCP server (support/mcp_server.py). Claude reads the server's
+# descriptions for them, and tool_results() routes their calls to
+# mcp_client.call_remote().
 # ──────────────────────────────────────────────────────────────────────────────
 _ROOT = Path(__file__).resolve().parent
 
@@ -83,18 +88,6 @@ def _handbook_section(number: int) -> str | None:
         if on:
             out.append(ln)
     return "\n".join(out).strip() or None
-
-
-def fare_rules(topic: str) -> Dict[str, Any]:
-    p = _find("fare_rules_excerpt.md")
-    if not p:
-        return _missing("fare_rules_excerpt.md")
-    words = [w.lower() for w in re.findall(r"\w+", topic) if len(w) > 3]
-    paras = [x.strip() for x in p.read_text().split("\n\n") if x.strip()]
-    hits = [x for x in paras if any(w in x.lower() for w in words)]
-    if not hits:
-        return {"error": f"The Handbook has no rule about '{topic}'."}
-    return {"topic": topic, "rule_text": hits[:3], "source": "fare_rules_excerpt.md"}
 
 
 def reopen_stats(problem_type: str) -> Dict[str, Any]:
@@ -221,6 +214,9 @@ def what_automation_will_not_do(request: str) -> Dict[str, Any]:
 
 _S = {"type": "string"}
 
+# next_available_day and fare_rules are intentionally NOT listed here: the MCP
+# server offers them, with its own descriptions. Listing them here too would
+# show Claude each tool twice.
 EXTRA_TOOLS: List[Dict[str, Any]] = [   # ✏️ Build 2, step 2.1: schemas for the tools you add
     {
         "name": "seats_left",
@@ -243,40 +239,6 @@ EXTRA_TOOLS: List[Dict[str, Any]] = [   # ✏️ Build 2, step 2.1: schemas for 
                 "date": {"type": "string", "description": "YYYY-MM-DD. The date of the flight."},
             },
             "required": ["flight_number", "cabin", "party_size", "date"],
-        },
-    },
-    {
-        "name": "next_available_day",
-        "description": (
-            "Finds the first day the customer can fly again, using the free seats on "
-            "every flight. Use when the customer asks 'when is the first day I can "
-            "fly?' or 'when is the earliest I can get out?'. Different from "
-            "seats_left (one flight only) and departures_in_window (one airport and "
-            "time window): this looks across days. It does not hold or book anything."
-        ),
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "origin": {"type": "string", "description": "Departure airport code."},
-                "dest": {"type": "string", "description": "Arrival airport code."},
-                "date": {"type": "string", "description": "Day to search from, YYYY-MM-DD."},
-                "cabin": {"type": "string", "description": "Y for economy (default), J for business."},
-            },
-            "required": ["origin", "dest", "date"],
-        },
-    },
-    {
-        "name": "fare_rules",
-        "description": (
-            "Looks up Larkspur's written Handbook rules to explain WHY something is or "
-            "is not allowed: no hotel, no free change, fees, refunds. Use when the "
-            "customer asks 'why do I not get...' or 'is that allowed?'. Always name the "
-            "rule it returns. Does not look at flights, seats or the customer's booking."
-        ),
-        "input_schema": {
-            "type": "object",
-            "properties": {"topic": {**_S, "description": "What the rule is about, e.g. 'hotel' or 'free change'."}},
-            "required": ["topic"],
         },
     },
     {
@@ -455,10 +417,59 @@ def run_agent(pnr: str, last_name: str, message: str) -> str:            # ✏�
     return text_of(response)
 
 
+def mcp_tool_schemas() -> List[Dict[str, Any]]:
+    """The MCP server's tools, reshaped for the Anthropic API.
+
+    MCP describes a tool with `inputSchema`; the API wants `input_schema`.
+    Claude reads the SERVER's description, so it is passed through untouched.
+    The client's tool list is read from whichever attribute it keeps it in.
+    """
+    raw = None
+    for attr in ("tools", "tool_schemas", "tool_defs", "_tools"):
+        val = getattr(mcp_client, attr, None)
+        if callable(val):
+            try:
+                val = val()
+            except Exception:
+                val = None
+        if val:
+            raw = val
+            break
+    if raw is None:
+        for attr in ("list_tools", "get_tools", "anthropic_tools"):
+            fn = getattr(mcp_client, attr, None)
+            if callable(fn):
+                try:
+                    raw = fn()
+                except Exception:
+                    raw = None
+                if raw:
+                    break
+    if isinstance(raw, dict):
+        raw = list(raw.values())
+
+    out: List[Dict[str, Any]] = []
+    for t in raw or []:
+        if not isinstance(t, dict):
+            t = {"name": getattr(t, "name", None),
+                 "description": getattr(t, "description", ""),
+                 "inputSchema": getattr(t, "inputSchema", None)
+                 or getattr(t, "input_schema", None)}
+        schema = t.get("input_schema") or t.get("inputSchema") \
+            or {"type": "object", "properties": {}}
+        if t.get("name") in mcp_client.tool_names:
+            out.append({"name": t["name"],
+                        "description": t.get("description", ""),
+                        "input_schema": schema})
+    return out
+
+
 def tool_list() -> List[Dict[str, Any]]:                   # ✏️ Build 2, step 2.2
     """Given. Exactly what Claude is offered on every turn; run.py --show-tools
-    prints this list."""
-    return build_tools() + EXTRA_TOOLS
+    prints this list. Build 3: the MCP server's tools join it here."""
+    local = build_tools() + EXTRA_TOOLS
+    taken = {t["name"] for t in local}
+    return local + [t for t in mcp_tool_schemas() if t["name"] not in taken]
 
 
 # ──────────────────────────────────────────────────────────────────────────────
