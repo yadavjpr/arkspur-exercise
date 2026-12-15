@@ -9,6 +9,11 @@ Where you edit:   grep -n '✏' agent.py   (six marks, one per place)
 Steps and gates:  https://anthropicpartnerbasecamp.bts.com/
 """
 from __future__ import annotations
+import csv
+import json
+import re
+from datetime import datetime
+from pathlib import Path
 from typing import Any, Dict, List
 from support import (MODEL, SYSTEM_PROMPT, call_local, execute_tool, mcp_client,
                      new_session, next_available_day, record_tool_result,
@@ -17,8 +22,378 @@ from support import (MODEL, SYSTEM_PROMPT, call_local, execute_tool, mcp_client,
 MAX_TOOL_CALLS = 8  # Larkspur's own build capped the loop here; then a human takes over.
 
 TONE_ADDENDUM = ""                       # ✏️ Build 4, step 4.1, intelligence goal
-EXTRA_TOOLS: List[Dict[str, Any]] = []   # ✏️ Build 2, step 2.1: schemas for the tools you add
-LOCAL_TOOLS: Dict[str, Any] = {}         # ✏️ Build 2, step 2.1: the functions behind them
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Build 2: the functions behind the extra tools. Every answer comes from
+# Larkspur's own files. If it is not there, the function says so; it never
+# makes anything up.
+# ──────────────────────────────────────────────────────────────────────────────
+_ROOT = Path(__file__).resolve().parent
+
+
+def _find(name: str):
+    """Locate a data file anywhere under the repo, so no path is hard-coded."""
+    hits = sorted(_ROOT.rglob(name))
+    return hits[0] if hits else None
+
+
+def _missing(name: str) -> Dict[str, Any]:
+    return {"error": f"{name} was not found in the repository."}
+
+
+def _first(row: Dict[str, Any], *keys: str, default=None):
+    for k in keys:
+        if k in row and row[k] not in (None, ""):
+            return row[k]
+    return default
+
+
+def _flights() -> List[Dict[str, str]]:
+    p = _find("flights.csv")
+    if not p:
+        return []
+    with open(p, newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def _now() -> str | None:
+    """The moment the sample data treats as 'now' (bookings.json)."""
+    p = _find("bookings.json")
+    if not p:
+        return None
+    data = json.loads(p.read_text())
+    if isinstance(data, dict):
+        return data.get("now") or (data.get("meta") or {}).get("now")
+    return None
+
+
+def _handbook_section(number: int) -> str | None:
+    p = _find("fare_rules_excerpt.md")
+    if not p:
+        return None
+    lines = p.read_text().splitlines()
+    head = re.compile(r"^#+\s*(?:section\s*)?(\d+)\b", re.I)
+    out, on = [], False
+    for ln in lines:
+        m = head.match(ln)
+        if m:
+            if on:
+                break
+            on = int(m.group(1)) == number
+        if on:
+            out.append(ln)
+    return "\n".join(out).strip() or None
+
+
+def fare_rules(topic: str) -> Dict[str, Any]:
+    p = _find("fare_rules_excerpt.md")
+    if not p:
+        return _missing("fare_rules_excerpt.md")
+    words = [w.lower() for w in re.findall(r"\w+", topic) if len(w) > 3]
+    paras = [x.strip() for x in p.read_text().split("\n\n") if x.strip()]
+    hits = [x for x in paras if any(w in x.lower() for w in words)]
+    if not hits:
+        return {"error": f"The Handbook has no rule about '{topic}'."}
+    return {"topic": topic, "rule_text": hits[:3], "source": "fare_rules_excerpt.md"}
+
+
+def reopen_stats(problem_type: str) -> Dict[str, Any]:
+    p = _find("transcripts_sample.jsonl")
+    if not p:
+        return _missing("transcripts_sample.jsonl")
+    rows = [json.loads(l) for l in p.read_text().splitlines() if l.strip()]
+    same = [r for r in rows
+            if str(_first(r, "problem_type", "kind", "category", default="")).lower()
+            == problem_type.lower()]
+    if not same:
+        return {"error": f"No sample conversations of type '{problem_type}'.",
+                "sample_size_total": len(rows)}
+    back = sum(1 for r in same
+               if _first(r, "reopened_72h", "reopened", "came_back_72h", default=False))
+    return {"problem_type": problem_type, "conversations": len(same),
+            "came_back_within_72h": back,
+            "note": f"Only {len(rows)} sample conversations handled by people. "
+                    "Not a forecast for this customer's flight."}
+
+
+def _policy() -> Dict[str, Any] | None:
+    p = _find("disruption_policy.json")
+    return json.loads(p.read_text()) if p else None
+
+
+def care_entitlements(cause_code: str) -> Dict[str, Any]:
+    policy = _policy()
+    if policy is None:
+        return _missing("disruption_policy.json")
+    care = {k: v for k, v in policy.items() if "care" in k.lower()}
+    sec6 = _handbook_section(6)
+    if not care and not sec6:
+        return {"error": "No care rules found in the policy or Handbook section 6."}
+    return {"cause_code": cause_code, "policy_care": care, "handbook_section_6": sec6}
+
+
+def cause_in_plain_words(cause_code: str) -> Dict[str, Any]:
+    policy = _policy()
+    if policy is None:
+        return _missing("disruption_policy.json")
+    labels = policy.get("cause_labels_customer", {})
+    if cause_code not in labels:
+        return {"error": f"No customer wording for cause '{cause_code}'."}
+    return {"cause_code": cause_code, "plain_words": labels[cause_code]}
+
+
+def departures_in_window(airport: str, date: str, after_time: str,
+                         before_time: str = "23:59") -> Dict[str, Any]:
+    rows = _flights()
+    if not rows:
+        return _missing("flights.csv")
+    out = [r for r in rows
+           if r.get("origin", "").upper() == airport.upper()
+           and r.get("date") == date
+           and after_time <= r.get("dep_time", "") <= before_time]
+    if not out:
+        return {"error": f"No departures from {airport} on {date} between "
+                         f"{after_time} and {before_time} in flights.csv."}
+    out.sort(key=lambda r: r["dep_time"])
+    return {"airport": airport, "date": date,
+            "departures": [{"flight": r.get("flight_number"), "to": r.get("dest"),
+                            "departs": r.get("dep_time")} for r in out]}
+
+
+def seats_left(flight_number: str, cabin: str, party_size: int, date: str) -> Dict[str, Any]:
+    rows = _flights()
+    if not rows:
+        return _missing("flights.csv")
+    col = f"seats_left_{cabin.upper()}"
+    for r in rows:
+        if r.get("flight_number") == flight_number and r.get("date") == date:
+            free = int(r[col])
+            return {"flight": flight_number, "date": date, "cabin": cabin.upper(),
+                    "seats_free": free, "party_size": party_size,
+                    "fits": free >= party_size,
+                    "note": "Free seats only. Nothing is held or booked."}
+    return {"error": f"Flight {flight_number} on {date} is not in flights.csv."}
+
+
+def ground_stop_status(airport: str, date: str = "") -> Dict[str, Any]:
+    rows = _flights()
+    if not rows:
+        return _missing("flights.csv")
+    ap = airport.upper()
+    rem = sorted({r["remarks"] for r in rows
+                  if r.get("remarks")
+                  and ap in (r.get("origin", "").upper(), r.get("dest", "").upper())
+                  and (not date or r.get("date") == date)
+                  and "stop" in r["remarks"].lower()})
+    if not rem:
+        return {"airport": airport, "now": _now(),
+                "status": "No ground stop is recorded in the flight remarks."}
+    return {"airport": airport, "now": _now(), "remarks": rem}
+
+
+def hold_time_left(pnr: str) -> Dict[str, Any]:
+    try:
+        from support import mock_backend
+    except Exception:
+        return {"error": "The holds file (support/mock_backend.py) could not be read."}
+    holds = getattr(mock_backend, "HOLDS", None) or getattr(mock_backend, "holds", None)
+    if isinstance(holds, dict):
+        holds = list(holds.values())
+    hold = next((h for h in (holds or []) if h.get("pnr") == pnr), None)
+    now = _now()
+    if not hold:
+        return {"error": f"No seat on hold for {pnr}."}
+    if not now:
+        return {"error": "The sample 'now' is not available, so time left cannot be worked out."}
+    expires = _first(hold, "expires_at", "expires")
+    mins = int((datetime.fromisoformat(str(expires)) - datetime.fromisoformat(now)).total_seconds() // 60)
+    if mins <= 0:
+        return {"pnr": pnr, "status": "The hold has expired."}
+    return {"pnr": pnr, "minutes_left": mins, "expires_at": str(expires), "now": now}
+
+
+def what_automation_will_not_do(request: str) -> Dict[str, Any]:
+    sec7 = _handbook_section(7)
+    if not sec7:
+        return {"error": "Section 7 of the Handbook was not found."}
+    return {"request": request, "handbook_section_7": sec7}
+
+
+_S = {"type": "string"}
+
+EXTRA_TOOLS: List[Dict[str, Any]] = [   # ✏️ Build 2, step 2.1: schemas for the tools you add
+    {
+        "name": "seats_left",
+        "description": (
+            "Tells the customer how many free seats are left on a specific flight, "
+            "in economy (Y) or business (J), so Claude can say whether a party of "
+            "a given size fits. Use it when the customer asks if there is room, "
+            "space, or availability for them or their group on a particular flight. "
+            "Different from the other tools: it does NOT search for alternative "
+            "flights, does not give the first day they can fly, and does not hold "
+            "or book a seat. It only reports free seats on one flight already "
+            "identified. If the flight is not in the data, it says so."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "flight_number": {"type": "string", "description": "The flight to check, e.g. as shown in the booking."},
+                "cabin": {"type": "string", "enum": ["Y", "J"], "description": "Y for economy, J for business."},
+                "party_size": {"type": "integer", "description": "How many seats the customer needs."},
+                "date": {"type": "string", "description": "YYYY-MM-DD. The date of the flight."},
+            },
+            "required": ["flight_number", "cabin", "party_size", "date"],
+        },
+    },
+    {
+        "name": "next_available_day",
+        "description": (
+            "Finds the first day the customer can fly again, using the free seats on "
+            "every flight. Use when the customer asks 'when is the first day I can "
+            "fly?' or 'when is the earliest I can get out?'. Different from "
+            "seats_left (one flight only) and departures_in_window (one airport and "
+            "time window): this looks across days. It does not hold or book anything."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "origin": {"type": "string", "description": "Departure airport code."},
+                "dest": {"type": "string", "description": "Arrival airport code."},
+                "date": {"type": "string", "description": "Day to search from, YYYY-MM-DD."},
+                "cabin": {"type": "string", "description": "Y for economy (default), J for business."},
+            },
+            "required": ["origin", "dest", "date"],
+        },
+    },
+    {
+        "name": "fare_rules",
+        "description": (
+            "Looks up Larkspur's written Handbook rules to explain WHY something is or "
+            "is not allowed: no hotel, no free change, fees, refunds. Use when the "
+            "customer asks 'why do I not get...' or 'is that allowed?'. Always name the "
+            "rule it returns. Does not look at flights, seats or the customer's booking."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"topic": {**_S, "description": "What the rule is about, e.g. 'hotel' or 'free change'."}},
+            "required": ["topic"],
+        },
+    },
+    {
+        "name": "reopen_stats",
+        "description": (
+            "Reports how often each kind of problem came back within 72 hours in a "
+            "small sample of conversations handled by people. Use when the customer "
+            "asks 'is this going to happen again?'. It is a small sample, not a promise "
+            "or forecast, and says nothing certain about this customer's flight."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"problem_type": {**_S, "description": "Kind of problem, e.g. 'cancellation'."}},
+            "required": ["problem_type"],
+        },
+    },
+    {
+        "name": "care_entitlements",
+        "description": (
+            "Says whether the customer gets a meal, hotel or other care while they "
+            "wait, from the disruption policy and section 6 of the Handbook. Use for "
+            "'do I get a meal or a hotel while I wait?'. To explain why a rule exists, "
+            "use fare_rules. To actually issue a voucher, use issue_voucher."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"cause_code": {**_S, "enum": ["WX", "ATC", "MX", "CREW", "SEC"]}},
+            "required": ["cause_code"],
+        },
+    },
+    {
+        "name": "cause_in_plain_words",
+        "description": (
+            "Gives Larkspur's approved customer wording for why a flight was disrupted. "
+            "Use when the customer asks 'why was my flight cancelled?' and needs words "
+            "they can repeat. Returns only the approved wording; never add a cause of your own."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"cause_code": {**_S, "enum": ["WX", "ATC", "MX", "CREW", "SEC"]}},
+            "required": ["cause_code"],
+        },
+    },
+    {
+        "name": "departures_in_window",
+        "description": (
+            "Lists the flights still leaving one airport on one date within a time "
+            "window. Use for 'what is still leaving Denver this afternoon?'. It does "
+            "not check free seats (use seats_left) and does not search across days "
+            "(use next_available_day)."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "airport": {**_S, "description": "Departure airport code."},
+                "date": {**_S, "description": "YYYY-MM-DD."},
+                "after_time": {**_S, "description": "HH:MM, 24-hour."},
+                "before_time": {**_S, "description": "HH:MM, 24-hour. Optional; defaults to end of day."},
+            },
+            "required": ["airport", "date", "after_time"],
+        },
+    },
+    {
+        "name": "ground_stop_status",
+        "description": (
+            "Says whether an airport has a ground stop and what the data says about "
+            "when it ends, as of the sample 'now'. Use for 'is Denver still stopped, "
+            "and until when?'. Never guess an end time that is not in the data. Different "
+            "from get_flight_status, which covers one flight."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "airport": {**_S, "description": "Airport code."},
+                "date": {**_S, "description": "YYYY-MM-DD. Optional."},
+            },
+            "required": ["airport"],
+        },
+    },
+    {
+        "name": "hold_time_left",
+        "description": (
+            "Says how many minutes remain before a held seat is released. Use for "
+            "'how long do I have before this seat is released?'. It only reports an "
+            "existing hold; it cannot create or extend one (use hold_seat to place a hold)."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"pnr": {**_S, "description": "Booking code."}},
+            "required": ["pnr"],
+        },
+    },
+    {
+        "name": "what_automation_will_not_do",
+        "description": (
+            "Returns section 7 of the Handbook: what this chat is not allowed to do. "
+            "Use when the customer asks for something the agent must not do on its own, "
+            "such as 'just cancel the whole trip for me'. Explain the limit calmly and "
+            "offer a person. It does not cancel or change anything."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"request": {**_S, "description": "What the customer asked for."}},
+            "required": ["request"],
+        },
+    },
+]
+LOCAL_TOOLS: Dict[str, Any] = {          # ✏️ Build 2, step 2.1: the functions behind them
+    "seats_left": seats_left,
+    "reopen_stats": reopen_stats,
+    "care_entitlements": care_entitlements,
+    "cause_in_plain_words": cause_in_plain_words,
+    "departures_in_window": departures_in_window,
+    "ground_stop_status": ground_stop_status,
+    "hold_time_left": hold_time_left,
+    "what_automation_will_not_do": what_automation_will_not_do,
+}
 
 
 def text_of(response) -> str:
@@ -65,12 +440,12 @@ def run_agent(pnr: str, last_name: str, message: str) -> str:            # ✏�
         thinking={"type": "adaptive"}, tools=tools, messages=messages,
     )
 
-    #answer = ""
+    answer = ""
     turns = 1
     while response.stop_reason == "tool_use" and turns < MAX_TOOL_CALLS:
         messages.append({"role": "assistant", "content": response.content})
         messages.append({"role": "user", "content": tool_results(response)})
-        #answer = text_of(response)
+        answer = text_of(response)
         response = client.messages.create(
             model=MODEL, max_tokens=4096, system=runtime_preamble() + SYSTEM_PROMPT + TONE_ADDENDUM,
             thinking={"type": "adaptive"}, tools=tools, messages=messages,
@@ -126,7 +501,17 @@ def build_tools() -> List[Dict[str, Any]]:                 # ✏️ Build 1, ste
         },
         {
             "name": "search_alternatives",
-            "description": " when to call it (after you have booking and policy in hand), what it needs (the PNR), and what comes back (rebooking options).",
+            "description": (
+                "Find bookable Larkspur alternatives for a disrupted booking. Call only after "
+                "lookup_booking has found the PNR, the disruption is confirmed in Larkspur's "
+                "data, and the customer wants to rebook. Do not call it for a short delay with "
+                "no entitlement, for unclear details (ask first), or for a group booking (hand "
+                "off). Show the top 2 to 3 options, ordered by earliest arrival, using only the "
+                "details returned, then ask which one the customer wants. If nothing comes back, "
+                "say so and offer a person. Searching holds no seat. Never state a seat, fare, "
+                "time or price the tool did not return, never say a seat is held or booked, and "
+                "never say these are all the options or the best one unless the data says so."
+            ),
             "input_schema": {
                 "type": "object",
                 "properties": {"pnr": {"type": "string"}},

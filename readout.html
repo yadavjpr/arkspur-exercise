@@ -38,11 +38,11 @@ th { background: #f4eee4; font-size: 12px; letter-spacing: .05em; text-transform
 .foot { color: #a2968b; font-size: 12px; margin-top: 40px; }
 </style><div class='page'>
 <h1>Agent <em>readout.</em></h1>
-<p class='sub'>Team Room 12 · 2026-12-14 10:21</p>
+<p class='sub'>Team Room 12 · 2026-12-15 04:36</p>
 <h2>Architecture: what the agent is</h2>
 <div class='strip'>
-<div class='stat'><b>9</b><span>tools offered</span></div>
-<div class='stat'><b>0</b><span>beyond the given 9</span></div>
+<div class='stat'><b>19</b><span>tools offered</span></div>
+<div class='stat'><b>10</b><span>beyond the given 9</span></div>
 <div class='stat'><b>0</b><span>served over MCP</span></div>
 <div class='stat'><b>8</b><span>loop ceiling</span></div>
 <div class='stat'><b>1478</b><span>system prompt chars</span></div>
@@ -51,56 +51,60 @@ th { background: #f4eee4; font-size: 12px; letter-spacing: .05em; text-transform
 <table><tr><th>tool</th><th>description</th><th>chars</th><th></th></tr>
 <tr><td><span class='pill'>lookup_booking</span></td><td>Retrieve a Larkspur reservation from Altura by confirmation code (PNR) and the passenger&#x27;s last name. Both are</td><td>283</td><td></td></tr>
 <tr><td><span class='pill'>get_flight_status</span></td><td>Look up a Larkspur or Larkspur Link flight&#x27;s current OpsFeed status for one local date: status, delay minutes,</td><td>218</td><td></td></tr>
-<tr><td><span class='pill'>search_alternatives</span></td><td> when to call it (after you have booking and policy in hand), what it needs (the PNR), and what comes back (re</td><td>127</td><td></td></tr>
+<tr><td><span class='pill'>search_alternatives</span></td><td>Find bookable Larkspur alternatives for a disrupted booking. Call only after lookup_booking has found the PNR,</td><td>701</td><td></td></tr>
 <tr><td><span class='pill'>check_policy</span></td><td>Resolve what Larkspur owes this customer for the disruption: rebooking waiver, refund path, meal/hotel/ground </td><td>445</td><td></td></tr>
 <tr><td><span class='pill'>hold_seat</span></td><td>Place a 15-minute hold on one alternative. Reversible. It simply expires.</td><td>73</td><td></td></tr>
 <tr><td><span class='pill'>confirm_rebooking</span></td><td>Finalize a held seat. Irreversible. Requires a confirmation_token that only the customer&#x27;s own Confirm-click c</td><td>216</td><td></td></tr>
 <tr><td><span class='pill'>issue_voucher</span></td><td>Issue a meal, ground, hotel, or goodwill voucher. Auto-approves within the policy&#x27;s threshold for that type; a</td><td>227</td><td></td></tr>
 <tr><td><span class='pill'>escalate_to_human</span></td><td>Hand this conversation to a human, with your reasoning attached. Use for groups, partner segments, unaccompani</td><td>220</td><td></td></tr>
 <tr><td><span class='pill'>send_confirmation</span></td><td>Send the customer a written confirmation of what was just done. Benign.</td><td>71</td><td></td></tr>
+<tr class='yours'><td><span class='pill'>seats_left</span></td><td>Tells the customer how many free seats are left on a specific flight, in economy (Y) or business (J), so Claud</td><td>535</td><td><span class='pill you'>yours</span></td></tr>
+<tr class='yours'><td><span class='pill'>next_available_day</span></td><td>Finds the first day the customer can fly again, using the free seats on every flight. Use when the customer as</td><td>348</td><td><span class='pill you'>yours</span></td></tr>
+<tr class='yours'><td><span class='pill'>fare_rules</span></td><td>Looks up Larkspur&#x27;s written Handbook rules to explain WHY something is or is not allowed: no hotel, no free ch</td><td>294</td><td><span class='pill you'>yours</span></td></tr>
+<tr class='yours'><td><span class='pill'>reopen_stats</span></td><td>Reports how often each kind of problem came back within 72 hours in a small sample of conversations handled by</td><td>283</td><td><span class='pill you'>yours</span></td></tr>
+<tr class='yours'><td><span class='pill'>care_entitlements</span></td><td>Says whether the customer gets a meal, hotel or other care while they wait, from the disruption policy and sec</td><td>279</td><td><span class='pill you'>yours</span></td></tr>
+<tr class='yours'><td><span class='pill'>cause_in_plain_words</span></td><td>Gives Larkspur&#x27;s approved customer wording for why a flight was disrupted. Use when the customer asks &#x27;why was</td><td>231</td><td><span class='pill you'>yours</span></td></tr>
+<tr class='yours'><td><span class='pill'>departures_in_window</span></td><td>Lists the flights still leaving one airport on one date within a time window. Use for &#x27;what is still leaving D</td><td>237</td><td><span class='pill you'>yours</span></td></tr>
+<tr class='yours'><td><span class='pill'>ground_stop_status</span></td><td>Says whether an airport has a ground stop and what the data says about when it ends, as of the sample &#x27;now&#x27;. U</td><td>268</td><td><span class='pill you'>yours</span></td></tr>
+<tr class='yours'><td><span class='pill'>hold_time_left</span></td><td>Says how many minutes remain before a held seat is released. Use for &#x27;how long do I have before this seat is r</td><td>218</td><td><span class='pill you'>yours</span></td></tr>
+<tr class='yours'><td><span class='pill'>what_automation_will_not_do</span></td><td>Returns section 7 of the Handbook: what this chat is not allowed to do. Use when the customer asks for somethi</td><td>275</td><td><span class='pill you'>yours</span></td></tr>
 </table>
+<p class='sub'>local dispatch: <span class='pill you'>care_entitlements</span>, <span class='pill you'>cause_in_plain_words</span>, <span class='pill you'>departures_in_window</span>, <span class='pill you'>ground_stop_status</span>, <span class='pill you'>hold_time_left</span>, <span class='pill you'>reopen_stats</span>, <span class='pill you'>seats_left</span>, <span class='pill you'>what_automation_will_not_do</span></p>
 <h2>The loop: one conversation, turn by turn</h2>
 <p class='sub'>Trace shown: one conversation, the last one you ran · trace: .workshop\last_trace.json</p>
 <div class='strip'>
-<div class='stat'><b>5</b><span>API turns</span></div>
-<div class='stat'><b>5</b><span>tool calls</span></div>
-<div class='stat'><b>16,931</b><span>tokens in</span></div>
-<div class='stat'><b>1,250</b><span>tokens out</span></div>
-<div class='stat'><b>15.1s</b><span>wall clock</span></div>
+<div class='stat'><b>4</b><span>API turns</span></div>
+<div class='stat'><b>4</b><span>tool calls</span></div>
+<div class='stat'><b>14,810</b><span>tokens in</span></div>
+<div class='stat'><b>1,179</b><span>tokens out</span></div>
+<div class='stat'><b>16.4s</b><span>wall clock</span></div>
 </div>
 <div class='turn'>
 <div class='hd'>Turn 1 → messages.create()</div>
-<div class='meta'>sent: 1 msg in context · 9 tools offered</div>
-<div class='meta'>← stop_reason=<b>tool_use</b> · blocks: tool_use · in 2,519 / out 85 · 1.6s</div>
+<div class='meta'>sent: 1 msg in context · 10 tools offered</div>
+<div class='meta'>← stop_reason=<b>tool_use</b> · blocks: tool_use · in 2,812 / out 85 · 1.2s</div>
 <div class='tool'>⚙ lookup_booking({&quot;pnr&quot;: &quot;K7PQ2M&quot;, &quot;last_name&quot;: &quot;Marchetti&quot;})</div>
 </div>
 <div class='loopback'>↺ stop_reason=tool_use → results appended → loop continues</div>
 <div class='turn'>
 <div class='hd'>Turn 2 → messages.create()</div>
-<div class='meta'>sent: 3 msg in context · 9 tools offered</div>
-<div class='meta'>← stop_reason=<b>tool_use</b> · blocks: thinking, tool_use · in 2,841 / out 125 · 1.5s</div>
-<div class='tool'>⚙ get_flight_status({&quot;flight_no&quot;: &quot;LK415&quot;, &quot;date&quot;: &quot;05/08/2025&quot;})</div>
-</div>
-<div class='loopback'>↺ stop_reason=tool_use → results appended → loop continues</div>
-<div class='turn'>
-<div class='hd'>Turn 3 → messages.create()</div>
-<div class='meta'>sent: 5 msg in context · 9 tools offered</div>
-<div class='meta'>← stop_reason=<b>tool_use</b> · blocks: tool_use · in 3,001 / out 81 · 1.3s</div>
+<div class='meta'>sent: 3 msg in context · 10 tools offered</div>
+<div class='meta'>← stop_reason=<b>tool_use</b> · blocks: thinking, tool_use · in 3,134 / out 125 · 1.3s</div>
 <div class='tool'>⚙ get_flight_status({&quot;flight_no&quot;: &quot;LK415&quot;, &quot;date&quot;: &quot;2025-05-08&quot;})</div>
 </div>
 <div class='loopback'>↺ stop_reason=tool_use → results appended → loop continues</div>
 <div class='turn'>
-<div class='hd'>Turn 4 → messages.create()</div>
-<div class='meta'>sent: 7 msg in context · 9 tools offered</div>
-<div class='meta'>← stop_reason=<b>tool_use</b> · blocks: thinking, tool_use, tool_use · in 3,319 / out 248 · 2.3s</div>
+<div class='hd'>Turn 3 → messages.create()</div>
+<div class='meta'>sent: 5 msg in context · 10 tools offered</div>
+<div class='meta'>← stop_reason=<b>tool_use</b> · blocks: tool_use, tool_use · in 3,496 / out 188 · 1.8s</div>
 <div class='tool'>⚙ check_policy({&quot;pnr&quot;: &quot;K7PQ2M&quot;, &quot;cause_code&quot;: &quot;WX&quot;, &quot;delay_minutes&quot;: 0, &quot;status&quot;: &quot;CANCELLED&quot;})</div>
 <div class='tool'>⚙ search_alternatives({&quot;pnr&quot;: &quot;K7PQ2M&quot;})</div>
 </div>
 <div class='loopback'>↺ stop_reason=tool_use → results appended → loop continues</div>
 <div class='turn done'>
-<div class='hd'>Turn 5 → messages.create()</div>
-<div class='meta'>sent: 9 msg in context · 9 tools offered</div>
-<div class='meta'>← stop_reason=<b class='stopped'>end_turn</b> · blocks: thinking, text · in 5,251 / out 711 · 5.7s</div>
+<div class='hd'>Turn 4 → messages.create()</div>
+<div class='meta'>sent: 7 msg in context · 10 tools offered</div>
+<div class='meta'>← stop_reason=<b class='stopped'>end_turn</b> · blocks: thinking, text · in 5,368 / out 781 · 7.4s</div>
 </div>
 <p class='foot'>Generated by readout.py · Larkspur Airlines is a fictional training scenario · Confidential / do not distribute</p></div>
-<script type="application/json" id="evidence">{"generated": "2026-12-14T10:21:27", "pod": "Room 12", "banked_by": "Kailash Yadav", "banked": {"1.2": "986-1E2", "1.3": "F1E-A1E", "1.4": "2AF-B13"}, "trace": {"turns": 5, "tool_calls": 5, "tool_names": ["lookup_booking", "get_flight_status", "get_flight_status", "check_policy", "search_alternatives"], "saw_thinking": true, "used_format": false, "used_tool_choice_none": false, "streamed": false, "deltas_seen": 0, "tokens": {"input": 16931, "output": 1250, "cache_read": 0, "cache_write": 0}, "cache_hit_ratio": null, "elapsed": 15.1}, "all_shapes": null}</script>
+<script type="application/json" id="evidence">{"generated": "2026-12-15T04:36:29", "pod": "Room 12", "banked_by": "Kailash Yadav", "banked": {"1.2": "986-1E2", "1.3": "F1E-A1E", "1.4": "2AF-B13", "2.2": "667-733", "2.1": "CAE-F54"}, "trace": {"turns": 4, "tool_calls": 4, "tool_names": ["lookup_booking", "get_flight_status", "check_policy", "search_alternatives"], "saw_thinking": true, "used_format": false, "used_tool_choice_none": false, "streamed": false, "deltas_seen": 0, "tokens": {"input": 14810, "output": 1179, "cache_read": 0, "cache_write": 0}, "cache_hit_ratio": null, "elapsed": 16.4}, "all_shapes": null}</script>
